@@ -1909,7 +1909,7 @@ Show me one table per area: current, proposed, reason, RAM effect, needs a resta
 ## 6. Apply PHP-FPM pools (only what I approved)
 - KeyHelp generates the pool files. Never edit them: KeyHelp would overwrite them and its own settings would be out of sync.
 - KeyHelp sets PHP-FPM per client, and only by assigning a hosting plan, which copies ALL plan features to the client. Never do that with `kh-api` yourself: use only `sudo kh-fpm set <client> key=value...` (one approved client at a time; the plan shows the ready command). It copies the client into its own plan "kh-claude <client>", changes only PHP-FPM, verifies and rolls back by itself. Run it first without `-y`: it shows the change and stops with "Cancelled". Show me that output, and only after my explicit yes run the same command with `-y`.
-- If kh-fpm reports a rollback or a field it could not restore, stop and tell me exactly what to fix in the panel. Undo a change with `sudo kh-fpm undo <client>`.
+- If kh-fpm reports a rollback or a field it could not restore, stop and tell me exactly what to fix in the panel. Undo a change with `sudo kh-fpm undo <client>`, in the same two steps (first without `-y`, then with `-y` after my yes).
 - Without API key: give me exact click steps in the KeyHelp panel per client with the values.
 - Afterwards check (read-only) that the pool files show the new values and PHP-FPM reloaded, and remind me to check the client's limits in the panel once (kh-fpm can't read the file limit, PHP env variables and the "change personal data" permission).
 
