@@ -27,7 +27,7 @@ On the first start, log in once (open the URL it shows in your browser and paste
 Prefer a fixed version? Use a release tag instead of the latest:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.1/install.sh | bash -s user
+curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.2/install.sh | bash -s user
 ```
 
 ## What it sets up

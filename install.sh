@@ -5,7 +5,7 @@
 # Usage: bash install.sh [keyhelp-user]   (default: saved user, else "user")
 set -euo pipefail
 
-KHC_VERSION="1.1.1"
+KHC_VERSION="1.1.2"
 KHC_BASE="https://nicvex.github.io/kh-claude"
 KHC_RAW="https://raw.githubusercontent.com/nicvex/kh-claude"
 KHC_CONF="/etc/kh-claude.conf"

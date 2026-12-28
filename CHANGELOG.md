@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 – 2026-12-28
+
+- `/kh-optimize`: `kh-fpm undo` also runs in two steps (first without `-y`, then with `-y` after your explicit yes), because Claude's shell can't answer its question
+
 ## 1.1.1 – 2026-12-28
 
 - `/kh-optimize`: Claude's shell can't answer questions, so `kh-fpm set` runs first without `-y` (shows the change, stops with "Cancelled"), and only after your explicit yes again with `-y`
