@@ -1,6 +1,6 @@
 # kh-claude
 
-Run [Claude Code](https://code.claude.com) on Debian and Ubuntu servers managed with [KeyHelp](https://www.keyhelp.de), without ever running it as root.
+Run [Claude Code](https://code.claude.com) on Debian and Ubuntu servers managed with [KeyHelp](https://www.keyhelp.de), as the KeyHelp user instead of root.
 
 Website: **https://nicvex.github.io/kh-claude/**
 
@@ -27,7 +27,7 @@ On the first start, log in once (open the URL it shows in your browser and paste
 Prefer a fixed version? Use a release tag instead of the latest:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.0.2/install.sh | bash -s user
+curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh | bash -s user
 ```
 
 ## What it sets up
@@ -39,7 +39,9 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.0.2/install.sh 
 | `www/CLAUDE.md` | Tells Claude it's on a KeyHelp server, that every folder is its own project, and what belongs in the panel. |
 | Backups | Before Claude changes or deletes a file, the original goes to `www/claude-backups/<project>/<date>_<session>/`. New files are listed in `NEW.txt`. Projects stay clean. |
 | Project memory | `claude-backups/<project>/MEMORY.md` holds structure, notes, open tasks and a changelog. It's loaded at session start and updated after each step. |
-| `kh-fixowner` | Gives root-owned files inside `www/` back to the user. Claude has to ask you before using it. |
+| `kh-fixowner` | Gives root-owned files inside `www/` back to the user. Refuses paths with symlinks. Claude has to ask you before using it. |
+| `claude-root` | Temporary root mode for special cases (see [Root mode](#root-mode-special-cases-only)). Off unless you start it. |
+| Own rules | Put your own additions for `www/CLAUDE.md` into `/etc/kh-claude.local.md`; they survive updates. |
 | Databases | Claude reads with the project's own credentials. Before any write it makes a dump and asks. |
 | Updates | Update notice when you start `claude`, `kh-claude-update` to install, daily Claude Code upgrade. |
 
@@ -48,6 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.0.2/install.sh 
 ```
 /home/users/user/www/
 ├── CLAUDE.md
+├── foundation/                   optional: shared resources, not a website
 ├── shop.de/                      your project, untouched by backups
 ├── blog.de/
 └── claude-backups/
@@ -70,6 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.0.2/install.sh 
 | `tmux ls` | List running sessions |
 | `/resume` | Reopen an earlier conversation |
 | `kh-claude-update` | Show changes and install a new version |
+| `claude-root 60` / `claude-root off` | Root mode for 60 minutes / end it now (special cases only) |
 
 ## Updates
 
@@ -85,19 +89,38 @@ AUTO_UPDATE="no"            # "yes" installs new kh-claude versions automaticall
 
 `AUTO_UPDATE="yes"` means your servers run whatever is published here as root, every day. Leave it off unless you control this repository.
 
+## Root mode (special cases only)
+
+Normally Claude prints commands that need root and you run them yourself. For a larger server task with many root steps you can switch on root mode for a limited time:
+
+```bash
+claude-root 60       # 1–480 minutes, default 120; opens the Claude session in tmux (/resume to continue)
+claude-root status   # expiry
+claude-root off      # end early
+```
+
+- Only the session started by `claude-root` gets sudo. Every root command is logged to `/var/log/sudo-claude.log`.
+- It expires by itself (sudo `NOTAFTER` plus a timer, also after a reboot). Then leftover root-mode processes are ended and root-owned files in `www/` are given back to the user.
+- Claude backs up changed system files to `/root/foundation/backup/` and documents changes in `/root/foundation/docu/`.
+- **While root mode is on, the KeyHelp user is effectively root.** The session runs as that user, so anything that can run code as it (PHP, cron jobs, FTP/SSH logins, a hacked website) can take the session over. Keep the window short and turn it off when you're done.
+
 ## Security model
 
 - Claude runs as the KeyHelp user. It can't touch other users, KeyHelp itself or system files.
-- The only root action it can take is `kh-fixowner`, limited to `www/`, and you approve each call.
+- Without root mode, the only root action it can take is `kh-fixowner`, limited to `www/`, and you approve each call.
+- Root mode exists only when you start `claude-root`, and ends by itself (see above).
 - `sudo`, `mysql` and `mysqldump` always ask for permission.
-- No KeyHelp API access. The panel stays yours.
+- No KeyHelp API access, unless you give Claude a key in root mode. The panel stays yours.
 
 ## Uninstall
 
 ```bash
+claude-root off 2>/dev/null   # if root mode is on
 rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
       /usr/local/bin/kh-memory /usr/local/bin/kh-claude-update /usr/local/sbin/kh-fixowner \
-      /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf
+      /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf \
+      /usr/local/sbin/claude-root /etc/sudoers.d/zz-kh-claude-root /etc/kh-claude.local.md
+groupdel kh-claude-root
 rm -rf /usr/local/share/kh-claude
 apt remove claude-code        # optional
 ```

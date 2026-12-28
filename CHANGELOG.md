@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 – 2026-12-28
+
+- New `claude-root [minutes]`: temporary root mode for special cases (default 120, max 480 minutes). Only that session gets sudo; the rule expires by itself (sudo `NOTAFTER` + timer, also after a reboot), all root commands are logged to `/var/log/sudo-claude.log`. `claude-root off` revokes early, ends leftover root-mode processes and gives root-owned files in `www/` back; `claude-root status` shows the expiry
+- Default unchanged: Claude prints root commands for you to run. It only mentions root mode for tasks with many root steps
+- `kh-fixowner` rewritten in Python: walks paths without following symlinks (refuses paths that contain symlinks), skips hard links, only changes files not already owned by the user
+- `www/CLAUDE.md`: shared `www/foundation/` folder, `/root/foundation/` for system scripts, docs and backups in root mode, never edit KeyHelp-generated files
+- Own additions to `www/CLAUDE.md` survive updates: put them into `/etc/kh-claude.local.md`
+- Installer also installs `sudo` and `python3` (missing on minimal systems)
+
 ## 1.0.2 – 2026-11-18
 
 - Ubuntu support: `www/CLAUDE.md` names the actual OS (from `/etc/os-release`) instead of always "Debian"

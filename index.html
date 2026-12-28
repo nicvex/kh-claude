@@ -186,7 +186,9 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       <div><dt>Server context</dt><dd><code>www/CLAUDE.md</code> tells Claude it's on a KeyHelp server, that every folder is a separate project, and which settings belong in the panel.</dd></div>
       <div><dt>Backups outside your projects</dt><dd>Before a file is changed or deleted, the original is copied to <code>claude-backups/</code>. New files are listed so you know what to remove when rolling back.</dd></div>
       <div><dt>Project memory</dt><dd>Each project gets a <code>MEMORY.md</code> with structure, notes, open tasks and a changelog. It's loaded when a session starts and updated after each step.</dd></div>
-      <div><dt>Root-owned files</dt><dd><code>kh-fixowner</code> gives files inside <code>www/</code> back to the user. Claude has to ask you every time.</dd></div>
+      <div><dt>Root-owned files</dt><dd><code>kh-fixowner</code> gives files inside <code>www/</code> back to the user and refuses paths with symlinks. Claude has to ask you every time.</dd></div>
+      <div><dt>Root mode, special cases only</dt><dd>Normally Claude prints root commands for you to run. For larger server tasks, <code>claude-root 60</code> gives one session sudo for a limited time. It expires by itself and every command is logged.</dd></div>
+      <div><dt>Your own rules</dt><dd>Additions in <code>/etc/kh-claude.local.md</code> are appended to <code>www/CLAUDE.md</code> and survive updates.</dd></div>
       <div><dt>Databases</dt><dd>Claude reads with each project's own credentials. Before any write, it makes a dump and asks.</dd></div>
     </dl>
   </div>
@@ -197,6 +199,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
   <div class="body">
 <pre class="block">/home/users/user/www/
 ├── CLAUDE.md
+├── foundation/                   <span class="c">optional: shared resources</span>
 ├── shop.de/                      <span class="c">your project, kept clean</span>
 └── claude-backups/
     └── shop.de/
@@ -219,6 +222,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       <tr><td><code>tmux ls</code></td><td>List running sessions</td></tr>
       <tr><td><code>/resume</code></td><td>Reopen an earlier conversation</td></tr>
       <tr><td><code>kh-claude-update</code></td><td>Show what changed and install a new version</td></tr>
+      <tr><td><code>claude-root 60</code></td><td>Root mode for 60 minutes, special cases only (<code>status</code>, <code>off</code>)</td></tr>
     </table>
   </div>
 </section>
@@ -232,14 +236,15 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 CLAUDE_AUTO_UPGRADE="yes"   <span class="c"># daily Claude Code upgrade</span>
 AUTO_UPDATE="no"            <span class="c"># "yes" installs kh-claude updates automatically</span></pre>
     <p class="warn">With <code>AUTO_UPDATE="yes"</code>, your servers run whatever is published here as root, every day. Leave it off unless you control this repository.</p>
-    <p>Want a fixed version? Install from a release tag instead:<br><code>curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.0.2/install.sh | bash -s user</code></p>
+    <p>Want a fixed version? Install from a release tag instead:<br><code>curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh | bash -s user</code></p>
   </div>
 </section>
 
 <section>
   <h2>Security model</h2>
   <div class="body">
-    <p>Claude runs as the KeyHelp user, so it can't reach other users, KeyHelp itself or system files. The only root action available is <code>kh-fixowner</code>, limited to <code>www/</code>. <code>sudo</code>, <code>mysql</code> and <code>mysqldump</code> always ask for permission. There is no KeyHelp API access; the panel stays yours.</p>
+    <p>Claude runs as the KeyHelp user, so it can't reach other users, KeyHelp itself or system files. Without root mode, the only root action available is <code>kh-fixowner</code>, limited to <code>www/</code>. <code>sudo</code>, <code>mysql</code> and <code>mysqldump</code> always ask for permission. There is no KeyHelp API access unless you give Claude a key in root mode; the panel stays yours.</p>
+    <p class="warn">Root mode exists only when you start <code>claude-root</code>, for at most 8 hours. While it's on, the KeyHelp user is effectively root: anything that can run code as that user (PHP, cron jobs, FTP/SSH logins, a hacked website) can take the session over. Keep the window short and run <code>claude-root off</code> when you're done.</p>
     <p>Read <a href="https://github.com/nicvex/kh-claude/blob/main/install.sh">install.sh</a> before you run it. It's one file.</p>
   </div>
 </section>
@@ -247,9 +252,12 @@ AUTO_UPDATE="no"            <span class="c"># "yes" installs kh-claude updates a
 <section>
   <h2>Uninstall</h2>
   <div class="body">
-<pre class="block">rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
+<pre class="block">claude-root off 2&gt;/dev/null   <span class="c"># if root mode is on</span>
+rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
       /usr/local/bin/kh-memory /usr/local/bin/kh-claude-update /usr/local/sbin/kh-fixowner \
-      /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf
+      /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf \
+      /usr/local/sbin/claude-root /etc/sudoers.d/zz-kh-claude-root /etc/kh-claude.local.md
+groupdel kh-claude-root
 rm -rf /usr/local/share/kh-claude
 apt remove claude-code        <span class="c"># optional</span></pre>
     <p>Backups, memory files and <code>www/CLAUDE.md</code> stay where they are.</p>
