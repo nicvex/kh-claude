@@ -5,7 +5,7 @@
 # Usage: bash install.sh [keyhelp-user]   (default: saved user, else "user")
 set -euo pipefail
 
-KHC_VERSION="1.2.0"
+KHC_VERSION="1.2.1"
 KHC_BASE="https://nicvex.github.io/kh-claude"
 KHC_RAW="https://raw.githubusercontent.com/nicvex/kh-claude"
 KHC_CONF="/etc/kh-claude.conf"
@@ -53,7 +53,15 @@ apt-get install -y -q claude-code
 /usr/bin/claude --version
 
 echo "==> Writing $WWW/CLAUDE.md"
-[ -f "$WWW/CLAUDE.md" ] && cp "$WWW/CLAUDE.md" "$WWW/CLAUDE.md.bak"
+# Previous version goes to /root/foundation/backup/kh-claude/, not into www/
+if [ -f "$WWW/CLAUDE.md" ]; then
+  install -d -m 0700 /root/foundation/backup/kh-claude
+  install -m 0600 "$WWW/CLAUDE.md" /root/foundation/backup/kh-claude/CLAUDE.md.bak
+fi
+# Up to 1.2.0 the copy was www/CLAUDE.md.bak: remove ours (root-owned), leave anyone else's
+if [ -f "$WWW/CLAUDE.md.bak" ] && [ ! -L "$WWW/CLAUDE.md.bak" ] && [ "$(stat -c %u "$WWW/CLAUDE.md.bak")" = 0 ]; then
+  rm -f "$WWW/CLAUDE.md.bak"
+fi
 cat > "$WWW/CLAUDE.md" <<EOF
 # Server context
 
@@ -165,8 +173,9 @@ cat > /usr/local/sbin/kh-fixowner <<'EOF'
 # Opens every path component without following symlinks (no race with the user).
 import os, pwd, stat, sys
 
-U = "__KH_USER__"
-BASES = (f"/home/users/{U}/www", "__KH_BK__")
+U = "__KH_USER__"          # both filled in by the installer: KH_USER and KH_BACKUP_DIR
+BK = "__KH_BK__"          # from /etc/kh-claude.conf (checked there, like in all other scripts)
+BASES = (f"/home/users/{U}/www", BK)
 PW = pwd.getpwnam(U)
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 

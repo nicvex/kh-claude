@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 – 2026-12-28
+
+- The installer keeps the previous `www/CLAUDE.md` in `/root/foundation/backup/kh-claude/CLAUDE.md.bak` instead of `www/CLAUDE.md.bak` (no backup copies in the project tree); an old root-owned `www/CLAUDE.md.bak` is removed
+- `kh-fixowner`: the backup folder is set the same way as in the other scripts (comment clarifies that the installer fills in both paths)
+
 ## 1.2.0 – 2026-12-28
 
 - Backups and project memory moved from `www/claude-backups/` to `/home/users/<user>/claude-backups/`, next to `www/`. KeyHelp's `open_basedir` (`www:files:tmp`) keeps PHP out of it for all projects, with nothing to maintain
