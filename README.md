@@ -125,10 +125,12 @@ Then type `/kh-optimize` in Claude. It works in steps:
 1. **Analyze** with `kh-analyze` (read-only, you can also run it yourself as root): RAM, CPUs, swap and out-of-memory events, access logs of all KeyHelp users from the last 14 days (PHP requests per day, peak per minute, quietest hour), every PHP-FPM pool (settings, measured memory per worker, "max_children reached" warnings) and MySQL/MariaDB (buffer pool vs. data size, temp tables on disk, table cache, connections, slow log).
 2. **Plan**: a RAM budget (OS reserve, MySQL, other services, PHP) and per change current, proposed and why. Busy sites get enough workers, quiet ones `ondemand`, pools without traffic data stay as they are unless they hit their limit.
 3. **Ask**: nothing is changed before you approve, per area and per pool.
-4. **Apply**: MySQL settings go into one separate file (`99-kh-claude-tuning.cnf`) after a backup of `/etc/mysql`, with a config check before a restart and automatic rollback if MySQL doesn't start. Restarts happen when you say, suggested at the quietest hour. PHP pools are changed through the KeyHelp API if your version supports it, otherwise you get exact panel steps. KeyHelp's generated files are never edited.
+4. **Apply**: MySQL settings go into one separate file (`99-kh-claude-tuning.cnf`) after a backup of `/etc/mysql`, with a config check before a restart and automatic rollback if MySQL doesn't start. Restarts happen when you say, suggested at the quietest hour. PHP pools are changed per KeyHelp client with `kh-fpm` (see below), without a key you get exact panel steps. KeyHelp's generated files are never edited.
 5. **Document** in `/root/foundation/docu/optimization.md`, including how to undo. Run it again after a few days to compare.
 
-The API key never reaches Claude: it stays in `/run` (RAM, root only), Claude calls `sudo kh-api GET /...` and only sees the answers. DELETE calls are blocked and every call is logged to `/var/log/kh-claude-api.log`. `claude-root off` (or the timer) deletes the key; also delete or deactivate it in the KeyHelp panel afterwards. API URL and header are in `/etc/kh-claude.conf` (`KEYHELP_API_URL`, `KEYHELP_API_HEADER`); check that they match your KeyHelp version.
+**How PHP-FPM changes work (`kh-fpm`).** KeyHelp (API 2.16) can change a client's PHP-FPM settings only by assigning a hosting plan, and that copies *all* plan features (limits, permissions, PHP settings) to the client. `kh-fpm set <client> max_children=8 ...` therefore saves a snapshot to `/root/foundation/backup/keyhelp-api/`, copies the client's current settings into its own plan `kh-claude <client>` with only the PHP-FPM values changed, shows the change and asks, assigns the plan, reads the client back and rolls back automatically if anything else changed. `kh-fpm show` lists all clients, `kh-fpm undo <client>` restores the previous values. Three client settings can't be read through the API (file limit, PHP environment variables, "change personal data" permission): check them in the panel after the first change.
+
+The API key never reaches Claude: it stays in `/run` (RAM, root only), Claude calls `sudo kh-api GET /...` and only sees the answers. DELETE calls are blocked and every call is logged to `/var/log/kh-claude-api.log`. `claude-root off` (or the timer) deletes the key; also delete or deactivate it in the KeyHelp panel afterwards. The API must be enabled in KeyHelp (*Admin area → Configuration → API*); restrict the key to the server's own IP. The URL is in `/etc/kh-claude.conf` (`KEYHELP_API_URL`, default `https://<hostname>/api/v2`).
 
 ## Root mode (special cases only)
 
@@ -160,7 +162,7 @@ claude-root off      # end early
 claude-root off 2>/dev/null   # if root mode is on
 rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
       /usr/local/bin/kh-memory /usr/local/bin/kh-claude-update /usr/local/sbin/kh-fixowner \
-      /usr/local/bin/kh-cleanup /usr/local/sbin/kh-analyze /usr/local/sbin/kh-api \
+      /usr/local/bin/kh-cleanup /usr/local/sbin/kh-analyze /usr/local/sbin/kh-api /usr/local/sbin/kh-fpm \
       /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf \
       /usr/local/sbin/claude-root /etc/sudoers.d/zz-kh-claude-root /etc/kh-claude.local.md
 groupdel kh-claude-root

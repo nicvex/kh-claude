@@ -94,7 +94,7 @@ You are running as the KeyHelp user \`$KH_USER\`, not root. Without root mode (s
 - Root mode is active only if \`id -nG\` lists \`kh-claude-root\` **and** \`sudo -n true\` works.
 - Not active: never ask for it for single commands. Only if a task needs many root steps, you may mention that I could run \`claude-root [minutes]\` as root and continue there with \`/resume\`.
 - Server tuning (PHP-FPM pools, MySQL/MariaDB settings) only via the \`/kh-optimize\` workflow, and only when I ask for it.
-- KeyHelp API: only if I loaded a key, and only through \`sudo kh-api\` (\`sudo kh-api --status\`). Never read or print the key file.
+- KeyHelp API: only if I loaded a key, and only through \`sudo kh-fpm\` (PHP-FPM changes) and \`sudo kh-api\` (read-only GET; \`sudo kh-api --status\`). Never read or print the key file.
 - Active: do only what the current task needs. Never extend root mode or change sudo rules yourself. If it expires, stop and tell me.
 - Before the first change to a system file: \`sudo mkdir -p /root/foundation/backup && sudo cp -a --parents <file> /root/foundation/backup/\` (keep an existing copy). \`kh-backup\` only covers www/.
 - Document every system change in \`/root/foundation/docu/\`.
@@ -955,7 +955,7 @@ EOF
 sed -i "s/__KH_USER__/$KH_USER/" /usr/local/bin/kh-cleanup
 chmod 0755 /usr/local/bin/kh-cleanup
 
-echo "==> Installing /usr/local/sbin/kh-analyze + kh-api (server tuning, root mode only)"
+echo "==> Installing /usr/local/sbin/kh-analyze, kh-api, kh-fpm (server tuning, root mode only)"
 cat > /usr/local/sbin/kh-analyze <<'EOF'
 #!/usr/bin/python3 -I
 """kh-analyze: read-only analysis of a KeyHelp server for tuning PHP-FPM pools and MySQL/MariaDB.
@@ -1396,22 +1396,37 @@ def plan(sysinfo, pools, sites, db):
     for x in proposals:
         cur = cur_by_pool[(x["pool"], x["php"])]
         mc = x["need"]
+        # only what KeyHelp can set per client (API 2.16): pm, max_children, max_requests, min/max_spare_servers
         if x["no_data"]:
-            new = {"pm": cur["pm"], "pm.max_children": mc}
+            new = {"pm": cur["pm"], "max_children": mc}
         elif x["per_day"] < 2000:
-            new = {"pm": "ondemand", "pm.max_children": mc, "pm.process_idle_timeout": "10s", "pm.max_requests": 500}
+            new = {"pm": "ondemand", "max_children": mc, "max_requests": 500}
         else:
-            start = max(1, math.ceil(mc * 0.25))
-            new = {"pm": "dynamic", "pm.max_children": mc, "pm.start_servers": start,
-                   "pm.min_spare_servers": start, "pm.max_spare_servers": max(start + 1, math.ceil(mc * 0.5)),
-                   "pm.max_requests": 500}
+            lo = max(1, math.ceil(mc * 0.25))
+            new = {"pm": "dynamic", "max_children": mc, "min_spare_servers": lo,
+                   "max_spare_servers": max(lo + 1, math.ceil(mc * 0.5)), "max_requests": 500}
+        if new["pm"] == "dynamic" and "min_spare_servers" not in new:
+            lo = max(1, math.ceil(mc * 0.25))
+            new.update(min_spare_servers=lo, max_spare_servers=min(mc, max(lo + 1, math.ceil(mc * 0.5))))
         why = (f"{x['per_day']} PHP requests/day, peak {x['peak']}/min, "
                f"{x['worker_mb']} MB per worker"
                + (f", max_children reached {cur['max_children_reached']}x" if cur["max_children_reached"] else ""))
-        current = {"pm": cur["pm"], "pm.max_children": cur["max_children"]}
-        if new["pm"] != cur["pm"] or new["pm.max_children"] != cur["max_children"]:
+        current = {"pm": cur["pm"], "max_children": cur["max_children"]}
+        if new["pm"] != cur["pm"] or new["max_children"] != cur["max_children"]:
+            cmd = f"kh-fpm set {x['user']} " + " ".join(f"{k}={v}" for k, v in new.items())
             php_changes.append({"pool": x["pool"], "php": x["php"], "user": x["user"], "current": current,
-                                "proposed": new, "why": why, "peak_ram_mb": mc * x["worker_mb"]})
+                                "proposed": new, "why": why, "peak_ram_mb": mc * x["worker_mb"], "kh_fpm": cmd})
+    # KeyHelp sets PHP-FPM per client, not per pool: one proposal per client (the larger one wins)
+    by_user = {}
+    for c in php_changes:
+        o = by_user.get(c["user"])
+        if o is None or c["proposed"]["max_children"] > o["proposed"]["max_children"]:
+            by_user[c["user"]] = c
+    multi = sorted(u for u, n in users_with_pools.items() if n > 1 and u in by_user)
+    if multi:
+        notes.append(f"Clients with pools for several PHP versions ({', '.join(multi)}): KeyHelp's PHP-FPM values "
+                     f"apply to each of their pools, so the RAM needed can be higher than planned.")
+    php_changes = list(by_user.values())
     hours = [0] * 24
     for s in sites:
         hours = [a + b for a, b in zip(hours, s["per_hour"])]
@@ -1481,11 +1496,12 @@ def report(r):
     else:
         w("\nMySQL: no changes suggested.")
     if p["php"]:
-        w("\nPHP-FPM pools (set in KeyHelp, not in the pool files):")
+        w("\nPHP-FPM pools (per KeyHelp client via 'kh-fpm', never in the pool files):")
         for c in p["php"]:
             pr = ", ".join(f"{k}={v}" for k, v in c["proposed"].items())
-            w(f"  {c['pool']} (PHP {c['php']}): {c['current']['pm']}/{c['current']['pm.max_children']} -> {pr}")
+            w(f"  {c['pool']} (PHP {c['php']}): {c['current']['pm']}/{c['current']['max_children']} -> {pr}")
             w(f"      {c['why']}")
+            w(f"      {c['kh_fpm']}")
     else:
         w("\nPHP-FPM: no changes suggested.")
     for n in p["notes"]:
@@ -1581,6 +1597,245 @@ printf '%s: %s\n' "$KEYHELP_API_HEADER" "$(cat "$KEY")" | curl "${ARGS[@]}" "${U
 EOF
 sed -i "s/__KH_USER__/$KH_USER/" /usr/local/sbin/kh-api
 chmod 0755 /usr/local/sbin/kh-api
+cat > /usr/local/sbin/kh-fpm <<'EOF'
+#!/usr/bin/python3 -I
+"""kh-fpm: read and change PHP-FPM settings of KeyHelp clients through the KeyHelp API (v2.16+).
+
+  kh-fpm show [user...]                     PHP-FPM and PHP limits of all (or some) clients
+  kh-fpm set <user> key=value... [-y]       change PHP-FPM settings of one client
+        keys: pm (static|dynamic|ondemand), max_children, max_requests,
+              min_spare_servers, max_spare_servers
+  kh-fpm undo <user> [-y]                   restore the PHP-FPM settings from before the last change
+
+KeyHelp can only change these settings by assigning a hosting plan to the client, and that
+copies ALL plan features (limits, permissions, PHP settings) to the client. So kh-fpm:
+  1. saves a snapshot of the client to /root/foundation/backup/keyhelp-api/,
+  2. creates or updates the plan "kh-claude <user>" as a copy of the client's current
+     settings with only the PHP-FPM values changed, and shows what will change,
+  3. assigns it after your OK, reads the client back and compares,
+  4. rolls back automatically if anything other than PHP-FPM changed.
+Needs the temporary API key (claude-root --api or kh-api --set-key). Run as root.
+"""
+import argparse, datetime, json, os, re, ssl, sys, urllib.error, urllib.request
+
+KEY = "/run/kh-claude/keyhelp-api.key"
+CONF = "/etc/kh-claude.conf"
+LOG = "/var/log/kh-claude-api.log"
+SNAP = "/root/foundation/backup/keyhelp-api"
+FPM_KEYS = {"pm": str, "max_children": int, "max_requests": int, "min_spare_servers": int, "max_spare_servers": int}
+# client fields a hosting plan can carry (KeyHelp API 2.16): copied 1:1 into the plan
+PHP_SKIP = {"additional_settings"}  # deprecated
+NOT_COPYABLE = ("resource limit 'files', PHP 'env_variables' and permission 'change_personal_data' are not "
+                "readable on clients: KeyHelp may set them to the plan defaults, check them afterwards")
+
+
+def conf():
+    c = {"KEYHELP_API_URL": "", "KEYHELP_API_HEADER": "X-API-Key", "KEYHELP_API_INSECURE": "no"}
+    if os.path.isfile(CONF):
+        for line in open(CONF):
+            m = re.match(r'^\s*(KEYHELP_API_\w+)="?([^"#]*?)"?\s*(#.*)?$', line)
+            if m:
+                c[m.group(1)] = m.group(2).strip()
+    if not c["KEYHELP_API_URL"]:
+        c["KEYHELP_API_URL"] = "https://" + os.uname().nodename + "/api/v2"
+    return c
+
+
+class Api:
+    def __init__(self):
+        if not os.path.isfile(KEY) or not os.path.getsize(KEY):
+            sys.exit("No API key loaded. As root: kh-api --set-key   (or claude-root [minutes] --api)")
+        self.key = open(KEY).read().strip()
+        c = conf()
+        self.url, self.header = c["KEYHELP_API_URL"].rstrip("/"), c["KEYHELP_API_HEADER"]
+        self.ctx = ssl._create_unverified_context() if c["KEYHELP_API_INSECURE"] == "yes" else ssl.create_default_context()
+        self.user = os.environ.get("SUDO_USER", "root")
+
+    def call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers={self.header: self.key, "Accept": "application/json",
+                                              "Content-Type": "application/json"})
+        with open(LOG, "a") as f:
+            f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {self.user} kh-fpm {method} {path}"
+                    f"{' ' + json.dumps(body)[:500] if body is not None else ''}\n")
+        try:
+            with urllib.request.urlopen(req, context=self.ctx, timeout=60) as r:
+                raw = r.read().decode() or "null"
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="replace")[:500]
+            raise SystemExit(f"API error {e.code} on {method} {path}: {msg}")
+        except urllib.error.URLError as e:
+            raise SystemExit(f"API not reachable ({self.url}): {e.reason}")
+        return json.loads(raw)
+
+
+def client(api, name):
+    return api.call("GET", f"/clients/name/{name}")
+
+
+def snapshot(c):
+    os.makedirs(SNAP, mode=0o700, exist_ok=True)
+    path = os.path.join(SNAP, f"{c['username']}_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S-%f}.json")
+    keep = {k: c.get(k) for k in ("id", "username", "resource_limits", "permissions", "php", "php_fpm")}
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        json.dump(keep, f, indent=1)
+    return path
+
+
+def plan_body(c, fpm):
+    res = {k: v for k, v in (c.get("resource_limits") or {}).items() if k != "files"}
+    php = {k: v for k, v in (c.get("php") or {}).items() if k not in PHP_SKIP}
+    return {"name": f"kh-claude {c['username']}", "resources": res,
+            "permissions": dict(c.get("permissions") or {}), "php": php, "php_fpm": fpm}
+
+
+def compare(old, new):
+    """-> list of 'section.key: old -> new' for everything that differs."""
+    out = []
+    for sec in ("resource_limits", "permissions", "php", "php_fpm"):
+        a, b = old.get(sec) or {}, new.get(sec) or {}
+        for k in sorted(set(a) | set(b)):
+            if k in PHP_SKIP and sec == "php":
+                continue
+            if a.get(k) != b.get(k):
+                out.append((sec, k, a.get(k), b.get(k)))
+    return out
+
+
+def validate(fpm):
+    pm, mc = fpm.get("pm"), fpm.get("max_children")
+    if pm not in ("static", "dynamic", "ondemand"):
+        sys.exit("pm must be static, dynamic or ondemand")
+    if not isinstance(mc, int) or not 1 <= mc <= 500:
+        sys.exit("max_children must be 1..500")
+    if pm == "dynamic":
+        lo, hi = fpm.get("min_spare_servers"), fpm.get("max_spare_servers")
+        if not (isinstance(lo, int) and isinstance(hi, int) and 1 <= lo <= hi <= mc):
+            sys.exit("pm=dynamic needs 1 <= min_spare_servers <= max_spare_servers <= max_children")
+    if (fpm.get("max_requests") or 0) < 0:
+        sys.exit("max_requests must be >= 0")
+
+
+def confirm(a, q):
+    if a.yes:
+        return True
+    try:
+        return input(f"{q} [y/N] ").strip().lower() in ("y", "yes", "j", "ja")
+    except EOFError:
+        return False
+
+
+def apply(api, c, fpm, a, what):
+    validate(fpm)
+    body = plan_body(c, fpm)
+    changes = [(k, (c.get("php_fpm") or {}).get(k), v) for k, v in fpm.items() if (c.get("php_fpm") or {}).get(k) != v]
+    if not changes:
+        print(f"{c['username']}: PHP-FPM already has these values, nothing to do.")
+        return 0
+    print(f"{what} for client '{c['username']}' (id {c['id']}):")
+    for k, old, new in changes:
+        print(f"  php_fpm.{k}: {old} -> {new}")
+    print(f"Everything else is copied unchanged into the plan '{body['name']}'.")
+    print(f"Note: {NOT_COPYABLE}.")
+    if not confirm(a, "Apply?"):
+        print("Cancelled, nothing changed.")
+        return 0
+    snap = snapshot(c)
+    print(f"Snapshot: {snap}")
+    plans = api.call("GET", "/hosting-plans") or []
+    pid = next((p["id"] for p in plans if p.get("name") == body["name"]), None)
+    if pid:
+        api.call("PUT", f"/hosting-plans/{pid}", body)
+    else:
+        pid = (api.call("POST", "/hosting-plans", body) or {}).get("id")
+        if not pid:
+            sys.exit("Could not create the hosting plan (no id returned). Nothing assigned.")
+    api.call("PUT", f"/clients/{c['id']}", {"id_hosting_plan": pid})
+    after = client(api, c["username"])
+    diff = compare(c, after)
+    expected = {("php_fpm", k) for k, _, _ in changes}
+    unexpected = [d for d in diff if (d[0], d[1]) not in expected]
+    missing = [k for k, _, new in changes if (after.get("php_fpm") or {}).get(k) != new]
+    if unexpected or missing:
+        print("Unexpected result, rolling back:", file=sys.stderr)
+        for sec, k, o, n in unexpected:
+            print(f"  {sec}.{k}: {o} -> {n}", file=sys.stderr)
+        for k in missing:
+            print(f"  php_fpm.{k} was not applied", file=sys.stderr)
+        api.call("PUT", f"/hosting-plans/{pid}", plan_body(c, dict(c.get("php_fpm") or {})))
+        api.call("PUT", f"/clients/{c['id']}", {"id_hosting_plan": pid})
+        rest = compare(c, client(api, c["username"]))
+        if rest:
+            print("Rollback could not restore everything, fix in the KeyHelp panel:", file=sys.stderr)
+            for sec, k, o, n in rest:
+                print(f"  {sec}.{k}: should be {o}, is {n}", file=sys.stderr)
+        else:
+            print("Rolled back, the client is as before.", file=sys.stderr)
+        return 1
+    print(f"Done: {', '.join(f'{k}={new}' for k, _, new in changes)} (verified). "
+          f"PHP-FPM is reloaded by KeyHelp; check with 'kh-analyze' later.")
+    return 0
+
+
+def show(api, names):
+    rows = api.call("GET", "/clients") or []
+    if names:
+        rows = [r for r in rows if r.get("username") in names]
+    print(f"{'Client':<20} {'id':>5} {'pm':<9} {'max':>4} {'min_sp':>6} {'max_sp':>6} {'max_req':>7} {'memory':>7} {'max_exec':>8}")
+    for r in sorted(rows, key=lambda x: x.get("username", "")):
+        f, p = r.get("php_fpm") or {}, r.get("php") or {}
+        print(f"{r.get('username', '?'):<20} {r.get('id', ''):>5} {str(f.get('pm')):<9} {str(f.get('max_children')):>4} "
+              f"{str(f.get('min_spare_servers')):>6} {str(f.get('max_spare_servers')):>6} {str(f.get('max_requests')):>7} "
+              f"{str(p.get('memory_limit')):>7} {str(p.get('max_execution_time')):>8}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="kh-fpm", description=__doc__.split("\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n", 2)[2])
+    ap.add_argument("cmd", choices=["show", "set", "undo"])
+    ap.add_argument("args", nargs="*")
+    ap.add_argument("-y", "--yes", action="store_true")
+    a = ap.parse_args()
+    if os.geteuid() != 0:
+        sys.exit("Run as root (in Claude: root mode, 'sudo kh-fpm ...').")
+    api = Api()
+    if a.cmd == "show":
+        return show(api, a.args)
+    if not a.args:
+        ap.error(f"'{a.cmd}' needs a client name")
+    c = client(api, a.args[0])
+    if a.cmd == "set":
+        fpm = dict(c.get("php_fpm") or {})
+        if len(a.args) < 2:
+            ap.error("give at least one key=value, e.g. max_children=8")
+        for kv in a.args[1:]:
+            k, _, v = kv.partition("=")
+            if k not in FPM_KEYS or not v:
+                ap.error(f"unknown or empty setting '{kv}' (allowed: {', '.join(FPM_KEYS)})")
+            try:
+                fpm[k] = FPM_KEYS[k](v)
+            except ValueError:
+                ap.error(f"{k} needs a number")
+        if fpm.get("pm") != "dynamic":  # spare servers only exist for pm=dynamic
+            fpm["min_spare_servers"] = fpm["max_spare_servers"] = None
+        return apply(api, c, fpm, a, "Change PHP-FPM")
+    snaps = sorted(f for f in os.listdir(SNAP) if f.startswith(c["username"] + "_")) if os.path.isdir(SNAP) else []
+    if not snaps:
+        sys.exit(f"No snapshot for '{c['username']}' in {SNAP}")
+    old = json.load(open(os.path.join(SNAP, snaps[-1])))
+    print(f"Restoring PHP-FPM from {snaps[-1]}")
+    return apply(api, c, dict(old.get("php_fpm") or {}), a, "Undo PHP-FPM change")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+EOF
+chmod 0755 /usr/local/sbin/kh-fpm
 
 echo "==> Claude settings (ask for sudo + DB, backup + memory hooks)"
 UHOME="$(getent passwd "$KH_USER" | cut -d: -f6)"
@@ -1626,7 +1881,7 @@ A special-case task. Work through these steps in order and don't skip the approv
 
 ## 2. Analyze
 - `sudo kh-analyze --days 14 --save` (report) and, if you need details, `sudo kh-analyze --days 14 --json`.
-- If a key is loaded, read the current state via the API with GET only (start with a GET of the base path or a known endpoint). If you don't know the endpoints of this KeyHelp version, ask me for the API documentation (linked in the panel's API settings). Never guess write endpoints.
+- If a key is loaded: `sudo kh-fpm show` lists the PHP-FPM settings of all KeyHelp clients as KeyHelp stores them. For anything else use `sudo kh-api GET /...` (KeyHelp API v2, e.g. `/server`, `/clients`, `/clients/{id}/stats`, `/hosting-plans`), read-only.
 
 ## 3. Review the plan
 The plan from kh-analyze is a starting point. Check it before you present it:
@@ -1647,9 +1902,10 @@ Show me one table per area: current, proposed, reason, RAM effect, needs a resta
 
 ## 6. Apply PHP-FPM pools (only what I approved)
 - KeyHelp generates the pool files. Never edit them: KeyHelp would overwrite them and its own settings would be out of sync.
-- With API key: only documented endpoints. Before each write: GET the object, change only the approved fields, show me the exact call (method, path, body) and wait for my OK; afterwards GET again to verify.
-- Without key, or if the API can't change PHP-FPM settings: give me exact click steps in the KeyHelp panel, per account/pool, with the values.
-- Afterwards check (read-only) that the pool files show the new values and PHP-FPM reloaded.
+- KeyHelp sets PHP-FPM per client, and only by assigning a hosting plan, which copies ALL plan features to the client. Never do that with `kh-api` yourself: use only `sudo kh-fpm set <client> key=value...` (one approved client at a time; the plan shows the ready command). It copies the client into its own plan "kh-claude <client>", changes only PHP-FPM, verifies and rolls back by itself. It shows the change and asks; let me answer, don't pass `-y`.
+- If kh-fpm reports a rollback or a field it could not restore, stop and tell me exactly what to fix in the panel. Undo a change with `sudo kh-fpm undo <client>`.
+- Without API key: give me exact click steps in the KeyHelp panel per client with the values.
+- Afterwards check (read-only) that the pool files show the new values and PHP-FPM reloaded, and remind me to check the client's limits in the panel once (kh-fpm can't read the file limit, PHP env variables and the "change personal data" permission).
 
 ## 7. Document and finish
 - Add an entry at the top of `/root/foundation/docu/optimization.md`: date, analysis file, every change (before -> after), why, and how to undo it.
@@ -1657,7 +1913,7 @@ Show me one table per area: current, proposed, reason, RAM effect, needs a resta
 - Remind me: `claude-root off` deletes the API key from the server; also delete or deactivate the key in the KeyHelp panel.
 
 ## Rules
-- Use the key only through `sudo kh-api`. Never read, print or copy the key file. No DELETE calls.
+- Use the key only through `sudo kh-fpm` and `sudo kh-api` (read-only GET for kh-api). Never read, print or copy the key file. No DELETE calls, no other writes through the API.
 - Touch nothing else (vhosts, other services, kernel/sysctl, firewall): suggest it instead.
 EOF
 chown "$KH_USER": "$UHOME/.claude/commands/kh-optimize.md"
