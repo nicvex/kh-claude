@@ -27,7 +27,7 @@ On the first start, log in once (open the URL it shows in your browser and paste
 Prefer a fixed version? Use a release tag instead of the latest:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.2/install.sh | bash -s user
+curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.2.0/install.sh | bash -s user
 ```
 
 ## What it sets up
@@ -37,9 +37,9 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.2/install.sh 
 | Claude Code | Installed from Anthropic's signed apt repository; the key fingerprint is checked. |
 | `claude` (root only) | Always starts Claude as the KeyHelp user, inside tmux. Run it again to reattach after a disconnect. |
 | `www/CLAUDE.md` | Tells Claude it's on a KeyHelp server, that every folder is its own project, and what belongs in the panel. |
-| Backups | Before Claude changes or deletes a file, the original goes to `www/claude-backups/<project>/<date>_<session>/`. New files are listed in `NEW.txt`. Projects stay clean. |
+| Backups | Before Claude changes or deletes a file, the original goes to `/home/users/user/claude-backups/<project>/<date>_<session>/`, next to `www/`. KeyHelp's `open_basedir` keeps PHP out of it. New files are listed in `NEW.txt`. Projects stay clean. |
 | Project memory | `claude-backups/<project>/MEMORY.md` holds structure, notes, open tasks and a changelog. It's loaded at session start and updated after each step. |
-| `kh-fixowner` | Gives root-owned files inside `www/` back to the user. Refuses paths with symlinks. Claude has to ask you before using it. |
+| `kh-fixowner` | Gives root-owned files inside `www/` and `claude-backups/` back to the user. Refuses paths with symlinks. Claude has to ask you before using it. |
 | `kh-cleanup` | Overview of all backups, delete old ones, pack them, and remove secrets from Claude's notes (see [Cleaning up](#cleaning-up)). |
 | `/kh-optimize` | Server tuning in Claude (root mode): analyzes RAM, traffic, PHP-FPM pools and MySQL, proposes a plan, applies it after your OK (see [Server tuning](#server-tuning)). |
 | `claude-root` | Temporary root mode for special cases (see [Root mode](#root-mode-special-cases-only)). Off unless you start it. |
@@ -50,12 +50,13 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.2/install.sh 
 ## Folder layout
 
 ```
-/home/users/user/www/
-├── CLAUDE.md
-├── foundation/                   optional: shared resources, not a website
-├── shop.de/                      your project, untouched by backups
-├── blog.de/
-└── claude-backups/
+/home/users/user/
+├── www/
+│   ├── CLAUDE.md
+│   ├── foundation/               optional: shared resources, not a website
+│   ├── shop.de/                  your project, untouched by backups
+│   └── blog.de/
+└── claude-backups/               outside www/: PHP can't read it (open_basedir)
     └── shop.de/
         ├── MEMORY.md
         ├── MEMORY-archive.md
@@ -65,6 +66,10 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.2/install.sh 
         │   └── NEW.txt           files Claude created
         └── db/                   dumps before database writes
 ```
+
+Up to 1.1.2 the folder was `www/claude-backups/`; updating moves it (as root, no symlink left behind). Another location: set `KH_BACKUP_DIR` in `/etc/kh-claude.conf` (below `/home/users/user/`, not in `www/`, `files/` or `tmp/`), move the folder there yourself, then run `bash /usr/local/share/kh-claude/install.sh`.
+
+KeyHelp's own backup most likely includes the home folder, so the database dumps in `claude-backups/` end up there too. Turn on encryption for KeyHelp backups.
 
 ## Everyday commands
 
@@ -170,7 +175,7 @@ rm -rf /usr/local/share/kh-claude
 apt remove claude-code        # optional
 ```
 
-Backups, memory files and `www/CLAUDE.md` are left in place.
+Backups and memory files (`/home/users/user/claude-backups/`) and `www/CLAUDE.md` are left in place.
 
 ## License
 

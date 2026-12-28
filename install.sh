@@ -5,22 +5,36 @@
 # Usage: bash install.sh [keyhelp-user]   (default: saved user, else "user")
 set -euo pipefail
 
-KHC_VERSION="1.1.2"
+KHC_VERSION="1.2.0"
 KHC_BASE="https://nicvex.github.io/kh-claude"
 KHC_RAW="https://raw.githubusercontent.com/nicvex/kh-claude"
 KHC_CONF="/etc/kh-claude.conf"
 KHC_SHARE="/usr/local/share/kh-claude"
 
-CONF_USER=""
+CONF_USER=""; CONF_BK=""
 [ -f "$KHC_CONF" ] && CONF_USER="$(. "$KHC_CONF"; echo "${KH_USER:-}")"
+[ -f "$KHC_CONF" ] && CONF_BK="$(. "$KHC_CONF"; echo "${KH_BACKUP_DIR:-}")"
 KH_USER="${1:-${CONF_USER:-user}}"
 echo "==> kh-claude $KHC_VERSION for KeyHelp user '$KH_USER'"
 WWW="/home/users/$KH_USER/www"
+# Backups + project memory: outside www/, so KeyHelp's open_basedir keeps PHP out.
+# Set in /etc/kh-claude.conf (KH_BACKUP_DIR); the installer writes it into all scripts.
+BK="/home/users/$KH_USER/claude-backups"
+[ -n "$CONF_BK" ] && [ "$KH_USER" = "$CONF_USER" ] && BK="${CONF_BK%/}"
 FPR="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root"; exit 1; }
 id "$KH_USER" >/dev/null 2>&1 || { echo "User '$KH_USER' not found"; exit 1; }
 [ -d "$WWW" ] || { echo "$WWW not found"; exit 1; }
+case "$BK" in
+  "$WWW"|"$WWW"/*|*/../*|*/..|*/./*) BK_OK=no ;;
+  /home/users/"$KH_USER"/files|/home/users/"$KH_USER"/files/*) BK_OK=no ;;   # open_basedir: PHP can read it
+  /home/users/"$KH_USER"/tmp|/home/users/"$KH_USER"/tmp/*) BK_OK=no ;;
+  /home/users/"$KH_USER"/?*) BK_OK=yes ;;
+  *) BK_OK=no ;;
+esac
+[[ "$BK" =~ ^/[A-Za-z0-9._/-]+$ ]] || BK_OK=no
+[ "$BK_OK" = yes ] || { echo "KH_BACKUP_DIR must be below /home/users/$KH_USER/ and outside www/: $BK"; exit 1; }
 command -v apt-get >/dev/null || { echo "apt-get not found: kh-claude supports Debian and Ubuntu only"; exit 1; }
 OS_NAME="$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}" )"
 echo "==> Detected $OS_NAME"
@@ -48,9 +62,9 @@ You are running as the KeyHelp user \`$KH_USER\`, not root. Without root mode (s
 
 ## Layout
 
-- \`/home/users/$KH_USER/www/\` – this directory. **Every subfolder is a separate, independent project/website** (except \`claude-backups/\` and \`foundation/\`).
+- \`/home/users/$KH_USER/www/\` – this directory. **Every subfolder is a separate, independent project/website** (except \`foundation/\`).
 - \`/home/users/$KH_USER/www/foundation/\` (if present) – resources and credentials shared by several projects. Not a website, must never be a DocumentRoot. Changes affect all projects: ask first, and never print its secrets.
-- \`/home/users/$KH_USER/www/claude-backups/\` – backups of everything you change. Not a project; never edit or list it as one.
+- \`$BK/\` – backups of everything you change and the project memory files. Outside www/, so PHP can't read it. Not a project.
 - \`/home/users/$KH_USER/logs/\` – web server / PHP logs (read these when debugging)
 - \`/home/users/$KH_USER/tmp/\` – temp files
 - \`/root/foundation/\` (if present, root mode only) – \`scripts/\` (system crons), \`docu/\` (server documentation), \`backup/\` (originals of changed system files).
@@ -67,7 +81,7 @@ You are running as the KeyHelp user \`$KH_USER\`, not root. Without root mode (s
 ## Backups (keep projects clean)
 
 - **Never** create backup copies (.bak, .old, copies) inside a project folder.
-- Edit/Write tool changes are backed up automatically to \`claude-backups/<project>/<date>_<session>/files/\`.
+- Edit/Write tool changes are backed up automatically to \`$BK/<project>/<date>_<session>/files/\`.
 - Before changing or deleting files **via shell** (rm, mv, sed -i, unzip over files, git checkout, composer/npm that overwrite files …), first run \`kh-backup <path>…\` for the affected files or folders.
 - New files are recorded in \`NEW.txt\` of the backup folder, all actions in \`MANIFEST.txt\`.
 - These are live websites: avoid long-running or heavy commands without asking.
@@ -75,7 +89,7 @@ You are running as the KeyHelp user \`$KH_USER\`, not root. Without root mode (s
 
 ## Project memory
 
-- Every project has its memory file at \`claude-backups/<project>/MEMORY.md\` (outside the project, so the project stays clean). Built-in auto memory is off; use only these files.
+- Every project has its memory file at \`$BK/<project>/MEMORY.md\` (outside the project, so the project stays clean). Built-in auto memory is off; use only these files.
 - Started inside a project, its MEMORY.md and the last file changes are loaded automatically. Started in www/, you get an index: **read the project's MEMORY.md before working on it.**
 - After every completed step (not every tiny edit) update MEMORY.md with the Edit tool:
   - Changelog entry at the top: \`YYYY-MM-DD HH:MM – what & why – files – backup folder\`
@@ -85,7 +99,7 @@ You are running as the KeyHelp user \`$KH_USER\`, not root. Without root mode (s
 
 ## Root-owned files
 
-- If a file in www/ can't be edited because it's owned by root, run \`sudo /usr/local/sbin/kh-fixowner <path>\`. It only works inside \`$WWW\` and refuses paths that contain symlinks.
+- If a file in www/ can't be edited because it's owned by root, run \`sudo /usr/local/sbin/kh-fixowner <path>\`. It only works inside \`$WWW\` and \`$BK\` and refuses paths that contain symlinks.
 - Anything else that needs root: don't try workarounds. Print the exact command and I'll run it myself as root.
 
 ## Root mode (special cases only)
@@ -104,7 +118,7 @@ You are running as the KeyHelp user \`$KH_USER\`, not root. Without root mode (s
 
 - Database credentials are in each project's config (.env, wp-config.php, …). Use the \`mysql\` / \`mysqldump\` clients with them; don't print the passwords.
 - Read-only queries (SELECT, SHOW, DESCRIBE) are fine.
-- Before any write (UPDATE, DELETE, ALTER, DROP, imports), make a dump with \`mysqldump\` into \`$WWW/claude-backups/<project>/db/<YYYY-MM-DD_HH-MM>_<dbname>.sql\` and ask me first.
+- Before any write (UPDATE, DELETE, ALTER, DROP, imports), make a dump with \`mysqldump\` into \`$BK/<project>/db/<YYYY-MM-DD_HH-MM>_<dbname>.sql\` and ask me first.
 - Creating databases or DB users is done in KeyHelp, not by you.
 
 ## Overview
@@ -147,12 +161,12 @@ chmod 0755 /usr/local/bin/claude-kh
 echo "==> Installing /usr/local/sbin/kh-fixowner (+ sudoers rule)"
 cat > /usr/local/sbin/kh-fixowner <<'EOF'
 #!/usr/bin/python3 -I
-# Give root-owned files inside www/ back to the KeyHelp user. Nothing else.
+# Give root-owned files inside www/ and the backup folder back to the KeyHelp user. Nothing else.
 # Opens every path component without following symlinks (no race with the user).
 import os, pwd, stat, sys
 
 U = "__KH_USER__"
-BASE = f"/home/users/{U}/www"
+BASES = (f"/home/users/{U}/www", "__KH_BK__")
 PW = pwd.getpwnam(U)
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -206,8 +220,8 @@ if len(sys.argv) < 2:
 rc = 0
 for arg in sys.argv[1:]:
     p = os.path.abspath(arg)
-    if not p.startswith(BASE + "/"):
-        print(f"Refused (outside {BASE}): {p}", file=sys.stderr)
+    if not any(p.startswith(b + "/") for b in BASES):
+        print(f"Refused (outside {' and '.join(BASES)}): {p}", file=sys.stderr)
         rc = 1
         continue
     try:
@@ -218,7 +232,7 @@ for arg in sys.argv[1:]:
         rc = 1
 sys.exit(rc)
 EOF
-sed -i "s/__KH_USER__/$KH_USER/" /usr/local/sbin/kh-fixowner
+sed -i -e "s/__KH_USER__/$KH_USER/" -e "s|__KH_BK__|$BK|" /usr/local/sbin/kh-fixowner
 chmod 0755 /usr/local/sbin/kh-fixowner
 echo "$KH_USER ALL=(root) NOPASSWD: /usr/local/sbin/kh-fixowner" > /etc/sudoers.d/kh-fixowner
 chmod 0440 /etc/sudoers.d/kh-fixowner
@@ -230,7 +244,8 @@ cat > /usr/local/sbin/claude-root <<'EOF'
 #!/bin/bash
 # claude-root [minutes] [--api]   grant root mode (default 120, max 480) and open the session;
 #                                 --api: also ask for a KeyHelp API key (kept in RAM, see kh-api)
-# claude-root off         revoke, end leftover root-mode processes, give root-owned files in www/ back
+# claude-root off         revoke, end leftover root-mode processes, give root-owned files in www/
+#                         and the backup folder back
 # claude-root status      show expiry
 # Only for special cases. Only the session started here gets the group, but it runs as the
 # KeyHelp user: while root mode is on, anything that can run code as that user (PHP, cron,
@@ -239,6 +254,7 @@ set -euo pipefail
 U="__KH_USER__"
 G="kh-claude-root"
 WWW="/home/users/$U/www"
+BK="__KH_BK__"
 RULE="/etc/sudoers.d/zz-kh-claude-root"
 UNIT="kh-claude-root-expire"
 [ "$(id -u)" -eq 0 ] || { echo "Run as root"; exit 1; }
@@ -266,7 +282,10 @@ case "${1:-}" in
       done
       if [ "$SIG" = TERM ] && [ "$N" -gt 0 ]; then sleep 3; fi
     done
-    find "$WWW" -mindepth 1 -xdev -uid 0 -print0 | xargs -0 -r /usr/local/sbin/kh-fixowner || true
+    for d in "$WWW" "$BK"; do
+      [ -d "$d" ] && [ ! -L "$d" ] || continue
+      find "$d" -mindepth 1 -xdev -uid 0 -print0 | xargs -0 -r /usr/local/sbin/kh-fixowner || true
+    done
     echo "Root mode off."
     tmux kill-session -t claude_root 2>/dev/null || true   # last: may end the calling session
     exit 0 ;;
@@ -305,19 +324,35 @@ echo "Root mode for $MIN minutes. Revoke early: claude-root off"
 if [ -n "${TMUX:-}" ]; then exec "$0" --session; fi
 exec tmux new-session -A -s claude_root "$0" --session
 EOF
-sed -i "s/__KH_USER__/$KH_USER/" /usr/local/sbin/claude-root
+sed -i -e "s/__KH_USER__/$KH_USER/" -e "s|__KH_BK__|$BK|" /usr/local/sbin/claude-root
 chmod 0755 /usr/local/sbin/claude-root
 
-echo "==> Installing /usr/local/bin/kh-backup + $WWW/claude-backups"
-install -d -o "$KH_USER" -g "$(id -gn "$KH_USER")" -m 0700 "$WWW/claude-backups"
+echo "==> Installing /usr/local/bin/kh-backup + $BK"
+# Up to 1.1.2 the backups were in www/claude-backups: move them (no symlink left behind)
+OLD="$WWW/claude-backups"
+if [ "$OLD" != "$BK" ] && [ -e "$OLD" ]; then
+  if [ -L "$OLD" ] || [ ! -d "$OLD" ]; then
+    echo "WARNING: $OLD is not a plain folder, left alone"
+  elif [ -e "$BK" ] && [ -n "$(ls -A "$BK" 2>/dev/null)" ]; then
+    echo "WARNING: $OLD and $BK both exist. Not moved: merge them yourself."
+  else
+    [ -d "$BK" ] && [ ! -L "$BK" ] && rmdir "$BK"
+    mkdir -p "$(dirname "$BK")"
+    mv -T "$OLD" "$BK" && echo "    moved $OLD -> $BK"
+  fi
+fi
+[ ! -L "$BK" ] || { echo "$BK is a symlink, refusing"; exit 1; }
+install -d -o "$KH_USER" -g "$(id -gn "$KH_USER")" -m 0700 "$BK"
+[ ! -L "$BK" ] || { echo "$BK is a symlink, refusing"; exit 1; }
+find "$BK" -mindepth 1 -xdev -uid 0 -print0 | xargs -0 -r /usr/local/sbin/kh-fixowner >/dev/null || true
 cat > /usr/local/bin/kh-backup <<'EOF'
 #!/bin/bash
-# Back up files before Claude changes them -> www/claude-backups/<project>/<date>_<session>/
+# Back up files before Claude changes them -> <backup folder>/<project>/<date>_<session>/
 #   kh-backup <path>...   manual (before rm, mv, sed -i, ...)
 #   kh-backup --hook      Claude Code PreToolUse hook (JSON on stdin)
 set -uo pipefail
 WWW="/home/users/__KH_USER__/www"
-BK="$WWW/claude-backups"
+BK="__KH_BK__"   # KH_BACKUP_DIR from /etc/kh-claude.conf
 STATE="$HOME/.claude/kh-backup-session"
 
 sess_dir() {   # $1 = project -> prints backup folder of the current session
@@ -366,22 +401,22 @@ fi
 [ $# -ge 1 ] || { echo "Usage: kh-backup <path>..."; exit 1; }
 for p in "$@"; do backup_one "$p" SHELL; echo "Backed up: $p"; done
 EOF
-sed -i "s/__KH_USER__/$KH_USER/" /usr/local/bin/kh-backup
+sed -i -e "s/__KH_USER__/$KH_USER/" -e "s|__KH_BK__|$BK|" /usr/local/bin/kh-backup
 chmod 0755 /usr/local/bin/kh-backup
 
 echo "==> Installing /usr/local/bin/kh-memory (project memory loader)"
 cat > /usr/local/bin/kh-memory <<'EOF'
 #!/bin/bash
-# SessionStart hook: load claude-backups/<project>/MEMORY.md into Claude's context.
+# SessionStart hook: load <backup folder>/<project>/MEMORY.md into Claude's context.
 set -uo pipefail
 WWW="/home/users/__KH_USER__/www"
-BK="$WWW/claude-backups"
+BK="__KH_BK__"   # KH_BACKUP_DIR from /etc/kh-claude.conf
 IN="$(cat)"
 CWD="$(jq -r '.cwd // empty' <<<"$IN" 2>/dev/null)"
 CWD="$(realpath -m -- "${CWD:-$PWD}")"
 
 if [ "$CWD" = "$WWW" ]; then
-  echo "## Project memory index (claude-backups/<project>/MEMORY.md)"
+  echo "## Project memory index ($BK/<project>/MEMORY.md)"
   for m in "$BK"/*/MEMORY.md; do
     [ -f "$m" ] || continue
     p="$(basename "$(dirname "$m")")"
@@ -392,7 +427,6 @@ if [ "$CWD" = "$WWW" ]; then
 fi
 case "$CWD" in "$WWW"/*) ;; *) exit 0;; esac
 P="${CWD#"$WWW"/}"; P="${P%%/*}"
-[ "$P" = "claude-backups" ] && exit 0
 M="$BK/$P/MEMORY.md"
 mkdir -p "$BK/$P"
 [ -f "$M" ] || cat > "$M" <<EOT
@@ -415,7 +449,7 @@ if [ -n "$L" ] && [ -f "$L/MANIFEST.txt" ]; then
 fi
 exit 0
 EOF
-sed -i "s/__KH_USER__/$KH_USER/" /usr/local/bin/kh-memory
+sed -i -e "s/__KH_USER__/$KH_USER/" -e "s|__KH_BK__|$BK|" /usr/local/bin/kh-memory
 chmod 0755 /usr/local/bin/kh-memory
 
 echo "==> Installing /usr/local/bin/kh-cleanup (tidy up backups and docs)"
@@ -437,13 +471,13 @@ cat > /usr/local/bin/kh-cleanup <<'EOF'
 
   -n / --dry-run   only show what would happen      -y / --yes   don't ask
 Without project names, all projects are handled. Run as root or as the KeyHelp user;
-files in www/ are always handled with the user's rights.
+the backup folder is always handled with the user's rights.
 """
 import argparse, datetime, gzip, os, pwd, re, shutil, stat, sys, tarfile, tempfile
 
 U = "__KH_USER__"
 WWW = f"/home/users/{U}/www"
-BK = f"{WWW}/claude-backups"
+BK = "__KH_BK__"   # KH_BACKUP_DIR from /etc/kh-claude.conf
 DOCU = "/root/foundation/docu"
 SYSBK = "/root/foundation/backup"
 CHANGELOG_KEEP = 30
@@ -952,7 +986,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit(130)
 EOF
-sed -i "s/__KH_USER__/$KH_USER/" /usr/local/bin/kh-cleanup
+sed -i -e "s/__KH_USER__/$KH_USER/" -e "s|__KH_BK__|$BK|" /usr/local/bin/kh-cleanup
 chmod 0755 /usr/local/bin/kh-cleanup
 
 echo "==> Installing /usr/local/sbin/kh-analyze, kh-api, kh-fpm (server tuning, root mode only)"
@@ -1851,9 +1885,9 @@ cat > "$UHOME/.claude/settings.json" <<'EOF'
 {
   "autoMemoryEnabled": false,
   "permissions": {
-    "allow": ["Bash(kh-backup:*)", "Edit(//home/users/__KH_USER__/www/claude-backups/**)"],
+    "allow": ["Bash(kh-backup:*)", "Edit(/__KH_BK__/**)"],
     "ask": ["Bash(sudo:*)", "Bash(mysql:*)", "Bash(mysqldump:*)", "Bash(kh-cleanup:*)"],
-    "additionalDirectories": ["/home/users/__KH_USER__/www/claude-backups"]
+    "additionalDirectories": ["__KH_BK__"]
   },
   "hooks": {
     "SessionStart": [
@@ -1868,7 +1902,7 @@ cat > "$UHOME/.claude/settings.json" <<'EOF'
   }
 }
 EOF
-sed -i "s/__KH_USER__/$KH_USER/g" "$UHOME/.claude/settings.json"
+sed -i -e "s/__KH_USER__/$KH_USER/g" -e "s|__KH_BK__|$BK|g" "$UHOME/.claude/settings.json"
 chown "$KH_USER": "$UHOME/.claude/settings.json"
 
 echo "==> Claude command /kh-optimize"
@@ -1937,6 +1971,14 @@ else
 KH_USER="$KH_USER"
 CLAUDE_AUTO_UPGRADE="yes"   # daily: upgrade Claude Code from Anthropic's signed apt repo
 AUTO_UPDATE="no"            # "yes": install new kh-claude versions automatically (runs as root!)
+EOF
+fi
+if grep -q '^KH_BACKUP_DIR=' "$KHC_CONF"; then
+  sed -i "s|^KH_BACKUP_DIR=.*|KH_BACKUP_DIR=\"$BK\"|" "$KHC_CONF"
+else
+  cat >> "$KHC_CONF" <<EOF
+# Backups + project memory (outside www/). After a change: bash $KHC_SHARE/install.sh
+KH_BACKUP_DIR="$BK"
 EOF
 fi
 grep -q '^KEYHELP_API_URL=' "$KHC_CONF" || cat >> "$KHC_CONF" <<EOF

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 – 2026-12-28
+
+- Backups and project memory moved from `www/claude-backups/` to `/home/users/<user>/claude-backups/`, next to `www/`. KeyHelp's `open_basedir` (`www:files:tmp`) keeps PHP out of it for all projects, with nothing to maintain
+- Updating moves an existing `www/claude-backups/` as root (no symlink left behind); if both folders exist, nothing is moved and you get a warning
+- The path is set once as `KH_BACKUP_DIR` in `/etc/kh-claude.conf`; the installer writes it into all scripts, `settings.json` and `CLAUDE.md`. It must be below `/home/users/<user>/` and not in `www/`, `files/` or `tmp/`
+- `kh-fixowner` and `claude-root off` also cover the backup folder
+- `www/CLAUDE.md`: only `foundation/` is excluded from the projects now
+- Docs: KeyHelp's own backup most likely includes the database dumps from the backup folder; turn on encryption there
+
 ## 1.1.2 – 2026-12-28
 
 - `/kh-optimize`: `kh-fpm undo` also runs in two steps (first without `-y`, then with `-y` after your explicit yes), because Claude's shell can't answer its question

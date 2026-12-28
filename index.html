@@ -184,7 +184,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       <div><dt>Claude Code</dt><dd>Installed from Anthropic's signed apt repository. The key fingerprint is checked before anything is installed.</dd></div>
       <div><dt>Never as root</dt><dd>Typing <code>claude</code> as root starts it as the KeyHelp user, inside tmux. Lost your SSH connection? Run <code>claude</code> again and you're back in the same session.</dd></div>
       <div><dt>Server context</dt><dd><code>www/CLAUDE.md</code> tells Claude it's on a KeyHelp server, that every folder is a separate project, and which settings belong in the panel.</dd></div>
-      <div><dt>Backups outside your projects</dt><dd>Before a file is changed or deleted, the original is copied to <code>claude-backups/</code>. New files are listed so you know what to remove when rolling back.</dd></div>
+      <div><dt>Backups outside your projects</dt><dd>Before a file is changed or deleted, the original is copied to <code>/home/users/user/claude-backups/</code>, next to <code>www/</code>, where PHP can't read it. New files are listed so you know what to remove when rolling back.</dd></div>
       <div><dt>Project memory</dt><dd>Each project gets a <code>MEMORY.md</code> with structure, notes, open tasks and a changelog. It's loaded when a session starts and updated after each step.</dd></div>
       <div><dt>Root-owned files</dt><dd><code>kh-fixowner</code> gives files inside <code>www/</code> back to the user and refuses paths with symlinks. Claude has to ask you every time.</dd></div>
       <div><dt>Cleaning up</dt><dd><code>kh-cleanup</code> shows all backups per project, deletes old ones (<code>prune --keep 5</code>, <code>--newest</code>, <code>--days 30</code>, <code>--all</code>), packs older sessions into one archive (<code>compact</code>) and removes passwords and keys from Claude's notes (<code>secrets --fix</code>). It always shows what it will do and asks first.</dd></div>
@@ -199,11 +199,12 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 <section>
   <h2>Folder layout</h2>
   <div class="body">
-<pre class="block">/home/users/user/www/
-├── CLAUDE.md
-├── foundation/                   <span class="c">optional: shared resources</span>
-├── shop.de/                      <span class="c">your project, kept clean</span>
-└── claude-backups/
+<pre class="block">/home/users/user/
+├── www/
+│   ├── CLAUDE.md
+│   ├── foundation/               <span class="c">optional: shared resources</span>
+│   └── shop.de/                  <span class="c">your project, kept clean</span>
+└── claude-backups/               <span class="c">outside www/: PHP can't read it</span>
     └── shop.de/
         ├── MEMORY.md             <span class="c">project memory</span>
         ├── 2026-11-18_14-02_abcdef12/
@@ -211,6 +212,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
         │   ├── MANIFEST.txt      <span class="c">every action with time</span>
         │   └── NEW.txt           <span class="c">files Claude created</span>
         └── db/                   <span class="c">dumps before database writes</span></pre>
+    <p>Up to 1.1.2 the folder was <code>www/claude-backups/</code>; updating moves it. Another location: <code>KH_BACKUP_DIR</code> in <code>/etc/kh-claude.conf</code>, move the folder there, then <code>bash /usr/local/share/kh-claude/install.sh</code>. KeyHelp's own backup most likely includes the database dumps from this folder, so turn on encryption there.</p>
   </div>
 </section>
 
@@ -240,7 +242,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 CLAUDE_AUTO_UPGRADE="yes"   <span class="c"># daily Claude Code upgrade</span>
 AUTO_UPDATE="no"            <span class="c"># "yes" installs kh-claude updates automatically</span></pre>
     <p class="warn">With <code>AUTO_UPDATE="yes"</code>, your servers run whatever is published here as root, every day. Leave it off unless you control this repository.</p>
-    <p>Want a fixed version? Install from a release tag instead:<br><code>curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.2/install.sh | bash -s user</code></p>
+    <p>Want a fixed version? Install from a release tag instead:<br><code>curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.2.0/install.sh | bash -s user</code></p>
   </div>
 </section>
 
@@ -265,7 +267,7 @@ rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
 groupdel kh-claude-root
 rm -rf /usr/local/share/kh-claude
 apt remove claude-code        <span class="c"># optional</span></pre>
-    <p>Backups, memory files and <code>www/CLAUDE.md</code> stay where they are.</p>
+    <p>Backups and memory files (<code>/home/users/user/claude-backups/</code>) and <code>www/CLAUDE.md</code> stay where they are.</p>
   </div>
 </section>
 
