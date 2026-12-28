@@ -188,7 +188,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       <div><dt>Project memory</dt><dd>Each project gets a <code>MEMORY.md</code> with structure, notes, open tasks and a changelog. It's loaded when a session starts and updated after each step.</dd></div>
       <div><dt>Root-owned files</dt><dd><code>kh-fixowner</code> gives files inside <code>www/</code> back to the user and refuses paths with symlinks. Claude has to ask you every time.</dd></div>
       <div><dt>Cleaning up</dt><dd><code>kh-cleanup</code> shows all backups per project, deletes old ones (<code>prune --keep 5</code>, <code>--newest</code>, <code>--days 30</code>, <code>--all</code>), packs older sessions into one archive (<code>compact</code>) and removes passwords and keys from Claude's notes (<code>secrets --fix</code>). It always shows what it will do and asks first.</dd></div>
-      <div><dt>Server tuning</dt><dd><code>/kh-optimize</code> analyzes RAM, traffic of all sites, PHP-FPM pools and MySQL, proposes pool sizes and database settings that fit, and applies them after your OK: MySQL with backup and rollback, PHP pools per client via <code>kh-fpm</code> with snapshot, verification and automatic rollback, using a temporary KeyHelp API key that Claude can use but never sees.</dd></div>
+      <div><dt>Server tuning</dt><dd><code>/kh-optimize</code> analyzes RAM, traffic of all sites, PHP-FPM pools and MySQL, proposes pool sizes and database settings that fit, and applies them after your OK: MySQL with backup and rollback, PHP pools per client via <code>kh-fpm</code> with snapshot, verification and automatic rollback, using a temporary KeyHelp API key that Claude uses only through these tools and is told never to read.</dd></div>
       <div><dt>Root mode, special cases only</dt><dd>Normally Claude prints root commands for you to run. For larger server tasks, <code>claude-root 60</code> gives one session sudo for a limited time. It expires by itself and every command is logged.</dd></div>
       <div><dt>Your own rules</dt><dd>Additions in <code>/etc/kh-claude.local.md</code> are appended to <code>www/CLAUDE.md</code> and survive updates.</dd></div>
       <div><dt>Databases</dt><dd>Claude reads with each project's own credentials. Before any write, it makes a dump and asks.</dd></div>
@@ -240,14 +240,14 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
 CLAUDE_AUTO_UPGRADE="yes"   <span class="c"># daily Claude Code upgrade</span>
 AUTO_UPDATE="no"            <span class="c"># "yes" installs kh-claude updates automatically</span></pre>
     <p class="warn">With <code>AUTO_UPDATE="yes"</code>, your servers run whatever is published here as root, every day. Leave it off unless you control this repository.</p>
-    <p>Want a fixed version? Install from a release tag instead:<br><code>curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh | bash -s user</code></p>
+    <p>Want a fixed version? Install from a release tag instead:<br><code>curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.1/install.sh | bash -s user</code></p>
   </div>
 </section>
 
 <section>
   <h2>Security model</h2>
   <div class="body">
-    <p>Claude runs as the KeyHelp user, so it can't reach other users, KeyHelp itself or system files. Without root mode, the only root action available is <code>kh-fixowner</code>, limited to <code>www/</code>. <code>sudo</code>, <code>mysql</code> and <code>mysqldump</code> always ask for permission. There is no KeyHelp API access unless you load a temporary key for <code>/kh-optimize</code>: it stays in RAM, Claude can use it through <code>kh-api</code> but never sees it, and it is deleted when root mode ends. The panel stays yours.</p>
+    <p>Claude runs as the KeyHelp user, so it can't reach other users, KeyHelp itself or system files. Without root mode, the only root action available is <code>kh-fixowner</code>, limited to <code>www/</code>. <code>sudo</code>, <code>mysql</code> and <code>mysqldump</code> always ask for permission. There is no KeyHelp API access unless you load a temporary key for <code>/kh-optimize</code>: it stays in RAM, Claude uses it through <code>kh-api</code> and <code>kh-fpm</code> and is told never to read it (in root mode it technically could), and it is deleted when root mode ends. The panel stays yours.</p>
     <p class="warn">Root mode exists only when you start <code>claude-root</code>, for at most 8 hours. While it's on, the KeyHelp user is effectively root: anything that can run code as that user (PHP, cron jobs, FTP/SSH logins, a hacked website) can take the session over. Keep the window short and run <code>claude-root off</code> when you're done.</p>
     <p>Read <a href="https://github.com/nicvex/kh-claude/blob/main/install.sh">install.sh</a> before you run it. It's one file.</p>
   </div>

@@ -27,7 +27,7 @@ On the first start, log in once (open the URL it shows in your browser and paste
 Prefer a fixed version? Use a release tag instead of the latest:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh | bash -s user
+curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.1/install.sh | bash -s user
 ```
 
 ## What it sets up
@@ -130,7 +130,7 @@ Then type `/kh-optimize` in Claude. It works in steps:
 
 **How PHP-FPM changes work (`kh-fpm`).** KeyHelp (API 2.16) can change a client's PHP-FPM settings only by assigning a hosting plan, and that copies *all* plan features (limits, permissions, PHP settings) to the client. `kh-fpm set <client> max_children=8 ...` therefore saves a snapshot to `/root/foundation/backup/keyhelp-api/`, copies the client's current settings into its own plan `kh-claude <client>` with only the PHP-FPM values changed, shows the change and asks, assigns the plan, reads the client back and rolls back automatically if anything else changed. `kh-fpm show` lists all clients, `kh-fpm undo <client>` restores the previous values. Three client settings can't be read through the API (file limit, PHP environment variables, "change personal data" permission): check them in the panel after the first change.
 
-The API key never reaches Claude: it stays in `/run` (RAM, root only), Claude calls `sudo kh-api GET /...` and only sees the answers. DELETE calls are blocked and every call is logged to `/var/log/kh-claude-api.log`. `claude-root off` (or the timer) deletes the key; also delete or deactivate it in the KeyHelp panel afterwards. The API must be enabled in KeyHelp (*Admin area → Configuration → API*); restrict the key to the server's own IP. The URL is in `/etc/kh-claude.conf` (`KEYHELP_API_URL`, default `https://<hostname>/api/v2`).
+The API key stays in `/run` (RAM, root only). Claude calls `sudo kh-api GET /...` or `sudo kh-fpm` and only gets the answers; the key is never in the chat or the process list. Claude is told never to read the key file, but that is a rule, not a technical barrier: in root mode it could. DELETE calls are blocked and every call is logged to `/var/log/kh-claude-api.log` (root only, field names but no values). `claude-root off` (or the timer) deletes the key; also delete or deactivate it in the KeyHelp panel afterwards. The API must be enabled in KeyHelp (*Admin area → Configuration → API*); restrict the key to the server's own IP. The URL is in `/etc/kh-claude.conf` (`KEYHELP_API_URL`, default `https://<hostname>/api/v2`).
 
 ## Root mode (special cases only)
 
@@ -152,7 +152,7 @@ claude-root off      # end early
 - Claude runs as the KeyHelp user. It can't touch other users, KeyHelp itself or system files.
 - Without root mode, the only root action it can take is `kh-fixowner`, limited to `www/`, and you approve each call.
 - Root mode exists only when you start `claude-root`, and ends by itself (see above).
-- A KeyHelp API key exists only if you enter it (`claude-root --api`), only in RAM, and Claude can use but not read it.
+- A KeyHelp API key exists only if you enter it (`claude-root --api`), only in RAM. Claude uses it through `kh-api`/`kh-fpm` and is told never to read it; in root mode it technically could, so load a key only for the tuning session.
 - `sudo`, `mysql` and `mysqldump` always ask for permission.
 - No KeyHelp API access unless you load a key for `/kh-optimize`. The panel stays yours.
 

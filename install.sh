@@ -5,7 +5,7 @@
 # Usage: bash install.sh [keyhelp-user]   (default: saved user, else "user")
 set -euo pipefail
 
-KHC_VERSION="1.1.0"
+KHC_VERSION="1.1.1"
 KHC_BASE="https://nicvex.github.io/kh-claude"
 KHC_RAW="https://raw.githubusercontent.com/nicvex/kh-claude"
 KHC_CONF="/etc/kh-claude.conf"
@@ -1542,7 +1542,7 @@ EOF
 chmod 0755 /usr/local/sbin/kh-analyze
 cat > /usr/local/sbin/kh-api <<'EOF'
 #!/bin/bash
-# kh-api: KeyHelp API calls with a temporary key that Claude never sees.
+# kh-api: KeyHelp API calls with a temporary key that Claude is told never to read.
 #   kh-api --set-key          (root, by you) ask for the key, keep it in RAM only (/run)
 #   kh-api --forget           delete the key (also done by 'claude-root off')
 #   kh-api --status           is a key loaded? (never prints it)
@@ -1554,6 +1554,8 @@ KEY="/run/kh-claude/keyhelp-api.key"
 CONF="/etc/kh-claude.conf"
 LOG="/var/log/kh-claude-api.log"
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (in Claude: root mode, 'sudo kh-api ...')"; exit 1; }
+[ -e "$LOG" ] || install -m 0600 /dev/null "$LOG"
+chmod 0600 "$LOG"
 KEYHELP_API_URL=""; KEYHELP_API_HEADER="X-API-Key"; KEYHELP_API_INSECURE="no"
 [ -f "$CONF" ] && . "$CONF"
 URL="${KEYHELP_API_URL:-https://$(hostname -f)/api/v2}"
@@ -1588,7 +1590,9 @@ RX='^/[A-Za-z0-9/_.,:=&%?+-]*$'
 [[ "$P" =~ $RX ]] && [[ "$P" != *..* ]] || { echo "Invalid path: $P"; exit 1; }
 [ -s "$KEY" ] || { echo "No API key loaded. Ask the admin to run as root: kh-api --set-key   (or claude-root [minutes] --api)"; exit 1; }
 if [ -n "$D" ]; then jq -e . >/dev/null 2>&1 <<<"$D" || { echo "Body is not valid JSON"; exit 1; }; fi
-echo "$(date '+%F %T') ${SUDO_USER:-root} $M $P${D:+ $(jq -c . <<<"$D" | cut -c1-500)}" >> "$LOG"
+F=""
+if [ -n "$D" ]; then F=" fields: $(jq -c 'if type=="object" then keys else type end' <<<"$D")"; fi
+echo "$(date '+%F %T') ${SUDO_USER:-root} $M $P$F" >> "$LOG"
 ARGS=(-sS --max-time 60 -X "$M" -H "Accept: application/json" -H @- -w '\nHTTP %{http_code}\n')
 [ "$KEYHELP_API_INSECURE" = "yes" ] && ARGS+=(-k)
 [ -n "$D" ] && ARGS+=(-H "Content-Type: application/json" --data-binary "$D")
@@ -1656,9 +1660,10 @@ class Api:
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers={self.header: self.key, "Accept": "application/json",
                                               "Content-Type": "application/json"})
-        with open(LOG, "a") as f:
-            f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {self.user} kh-fpm {method} {path}"
-                    f"{' ' + json.dumps(body)[:500] if body is not None else ''}\n")
+        fields = f" fields: {json.dumps(sorted(body))}" if isinstance(body, dict) else ""  # names only, never values
+        with os.fdopen(os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {self.user} kh-fpm {method} {path}{fields}\n")
         try:
             with urllib.request.urlopen(req, context=self.ctx, timeout=60) as r:
                 raw = r.read().decode() or "null"
@@ -1836,6 +1841,7 @@ if __name__ == "__main__":
         sys.exit(130)
 EOF
 chmod 0755 /usr/local/sbin/kh-fpm
+[ -e /var/log/kh-claude-api.log ] && chmod 0600 /var/log/kh-claude-api.log
 
 echo "==> Claude settings (ask for sudo + DB, backup + memory hooks)"
 UHOME="$(getent passwd "$KH_USER" | cut -d: -f6)"
@@ -1902,7 +1908,7 @@ Show me one table per area: current, proposed, reason, RAM effect, needs a resta
 
 ## 6. Apply PHP-FPM pools (only what I approved)
 - KeyHelp generates the pool files. Never edit them: KeyHelp would overwrite them and its own settings would be out of sync.
-- KeyHelp sets PHP-FPM per client, and only by assigning a hosting plan, which copies ALL plan features to the client. Never do that with `kh-api` yourself: use only `sudo kh-fpm set <client> key=value...` (one approved client at a time; the plan shows the ready command). It copies the client into its own plan "kh-claude <client>", changes only PHP-FPM, verifies and rolls back by itself. It shows the change and asks; let me answer, don't pass `-y`.
+- KeyHelp sets PHP-FPM per client, and only by assigning a hosting plan, which copies ALL plan features to the client. Never do that with `kh-api` yourself: use only `sudo kh-fpm set <client> key=value...` (one approved client at a time; the plan shows the ready command). It copies the client into its own plan "kh-claude <client>", changes only PHP-FPM, verifies and rolls back by itself. Run it first without `-y`: it shows the change and stops with "Cancelled". Show me that output, and only after my explicit yes run the same command with `-y`.
 - If kh-fpm reports a rollback or a field it could not restore, stop and tell me exactly what to fix in the panel. Undo a change with `sudo kh-fpm undo <client>`.
 - Without API key: give me exact click steps in the KeyHelp panel per client with the values.
 - Afterwards check (read-only) that the pool files show the new values and PHP-FPM reloaded, and remind me to check the client's limits in the panel once (kh-fpm can't read the file limit, PHP env variables and the "change personal data" permission).
