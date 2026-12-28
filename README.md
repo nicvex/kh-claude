@@ -41,6 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh 
 | Project memory | `claude-backups/<project>/MEMORY.md` holds structure, notes, open tasks and a changelog. It's loaded at session start and updated after each step. |
 | `kh-fixowner` | Gives root-owned files inside `www/` back to the user. Refuses paths with symlinks. Claude has to ask you before using it. |
 | `kh-cleanup` | Overview of all backups, delete old ones, pack them, and remove secrets from Claude's notes (see [Cleaning up](#cleaning-up)). |
+| `/kh-optimize` | Server tuning in Claude (root mode): analyzes RAM, traffic, PHP-FPM pools and MySQL, proposes a plan, applies it after your OK (see [Server tuning](#server-tuning)). |
 | `claude-root` | Temporary root mode for special cases (see [Root mode](#root-mode-special-cases-only)). Off unless you start it. |
 | Own rules | Put your own additions for `www/CLAUDE.md` into `/etc/kh-claude.local.md`; they survive updates. |
 | Databases | Claude reads with the project's own credentials. Before any write it makes a dump and asks. |
@@ -76,6 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh 
 | `kh-claude-update` | Show changes and install a new version |
 | `kh-cleanup` | Backup overview (more under [Cleaning up](#cleaning-up)) |
 | `claude-root 60` / `claude-root off` | Root mode for 60 minutes / end it now (special cases only) |
+| `claude-root 60 --api`, then `/kh-optimize` | Server tuning with a temporary KeyHelp API key |
 
 ## Updates
 
@@ -110,6 +112,24 @@ kh-cleanup secrets --fix         # replace them with [REDACTED]
 
 `secrets` only changes Claude's notes, never the backed-up project files (that would break restoring). Check the list before `--fix`: it matches patterns, so it can miss a secret or flag something harmless. No copy of a redacted value is kept.
 
+## Server tuning
+
+PHP-FPM pools and MySQL/MariaDB settings that fit the server's RAM and the real traffic:
+
+```bash
+claude-root 60 --api     # root mode + asks for a KeyHelp API key (hidden input, kept in RAM only)
+```
+
+Then type `/kh-optimize` in Claude. It works in steps:
+
+1. **Analyze** with `kh-analyze` (read-only, you can also run it yourself as root): RAM, CPUs, swap and out-of-memory events, access logs of all KeyHelp users from the last 14 days (PHP requests per day, peak per minute, quietest hour), every PHP-FPM pool (settings, measured memory per worker, "max_children reached" warnings) and MySQL/MariaDB (buffer pool vs. data size, temp tables on disk, table cache, connections, slow log).
+2. **Plan**: a RAM budget (OS reserve, MySQL, other services, PHP) and per change current, proposed and why. Busy sites get enough workers, quiet ones `ondemand`, pools without traffic data stay as they are unless they hit their limit.
+3. **Ask**: nothing is changed before you approve, per area and per pool.
+4. **Apply**: MySQL settings go into one separate file (`99-kh-claude-tuning.cnf`) after a backup of `/etc/mysql`, with a config check before a restart and automatic rollback if MySQL doesn't start. Restarts happen when you say, suggested at the quietest hour. PHP pools are changed through the KeyHelp API if your version supports it, otherwise you get exact panel steps. KeyHelp's generated files are never edited.
+5. **Document** in `/root/foundation/docu/optimization.md`, including how to undo. Run it again after a few days to compare.
+
+The API key never reaches Claude: it stays in `/run` (RAM, root only), Claude calls `sudo kh-api GET /...` and only sees the answers. DELETE calls are blocked and every call is logged to `/var/log/kh-claude-api.log`. `claude-root off` (or the timer) deletes the key; also delete or deactivate it in the KeyHelp panel afterwards. API URL and header are in `/etc/kh-claude.conf` (`KEYHELP_API_URL`, `KEYHELP_API_HEADER`); check that they match your KeyHelp version.
+
 ## Root mode (special cases only)
 
 Normally Claude prints commands that need root and you run them yourself. For a larger server task with many root steps you can switch on root mode for a limited time:
@@ -130,8 +150,9 @@ claude-root off      # end early
 - Claude runs as the KeyHelp user. It can't touch other users, KeyHelp itself or system files.
 - Without root mode, the only root action it can take is `kh-fixowner`, limited to `www/`, and you approve each call.
 - Root mode exists only when you start `claude-root`, and ends by itself (see above).
+- A KeyHelp API key exists only if you enter it (`claude-root --api`), only in RAM, and Claude can use but not read it.
 - `sudo`, `mysql` and `mysqldump` always ask for permission.
-- No KeyHelp API access, unless you give Claude a key in root mode. The panel stays yours.
+- No KeyHelp API access unless you load a key for `/kh-optimize`. The panel stays yours.
 
 ## Uninstall
 
@@ -139,7 +160,7 @@ claude-root off      # end early
 claude-root off 2>/dev/null   # if root mode is on
 rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
       /usr/local/bin/kh-memory /usr/local/bin/kh-claude-update /usr/local/sbin/kh-fixowner \
-      /usr/local/bin/kh-cleanup \
+      /usr/local/bin/kh-cleanup /usr/local/sbin/kh-analyze /usr/local/sbin/kh-api \
       /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf \
       /usr/local/sbin/claude-root /etc/sudoers.d/zz-kh-claude-root /etc/kh-claude.local.md
 groupdel kh-claude-root
