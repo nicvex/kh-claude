@@ -187,6 +187,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       <div><dt>Backups outside your projects</dt><dd>Before a file is changed or deleted, the original is copied to <code>claude-backups/</code>. New files are listed so you know what to remove when rolling back.</dd></div>
       <div><dt>Project memory</dt><dd>Each project gets a <code>MEMORY.md</code> with structure, notes, open tasks and a changelog. It's loaded when a session starts and updated after each step.</dd></div>
       <div><dt>Root-owned files</dt><dd><code>kh-fixowner</code> gives files inside <code>www/</code> back to the user and refuses paths with symlinks. Claude has to ask you every time.</dd></div>
+      <div><dt>Cleaning up</dt><dd><code>kh-cleanup</code> shows all backups per project, deletes old ones (<code>prune --keep 5</code>, <code>--newest</code>, <code>--days 30</code>, <code>--all</code>), packs older sessions into one archive (<code>compact</code>) and removes passwords and keys from Claude's notes (<code>secrets --fix</code>). It always shows what it will do and asks first.</dd></div>
       <div><dt>Root mode, special cases only</dt><dd>Normally Claude prints root commands for you to run. For larger server tasks, <code>claude-root 60</code> gives one session sudo for a limited time. It expires by itself and every command is logged.</dd></div>
       <div><dt>Your own rules</dt><dd>Additions in <code>/etc/kh-claude.local.md</code> are appended to <code>www/CLAUDE.md</code> and survive updates.</dd></div>
       <div><dt>Databases</dt><dd>Claude reads with each project's own credentials. Before any write, it makes a dump and asks.</dd></div>
@@ -222,6 +223,7 @@ footer p { margin: 0 0 6px; max-width: 80ch; }
       <tr><td><code>tmux ls</code></td><td>List running sessions</td></tr>
       <tr><td><code>/resume</code></td><td>Reopen an earlier conversation</td></tr>
       <tr><td><code>kh-claude-update</code></td><td>Show what changed and install a new version</td></tr>
+      <tr><td><code>kh-cleanup</code></td><td>Backup overview; <code>prune</code>, <code>compact</code>, <code>secrets</code> to tidy up</td></tr>
       <tr><td><code>claude-root 60</code></td><td>Root mode for 60 minutes, special cases only (<code>status</code>, <code>off</code>)</td></tr>
     </table>
   </div>
@@ -255,6 +257,7 @@ AUTO_UPDATE="no"            <span class="c"># "yes" installs kh-claude updates a
 <pre class="block">claude-root off 2&gt;/dev/null   <span class="c"># if root mode is on</span>
 rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
       /usr/local/bin/kh-memory /usr/local/bin/kh-claude-update /usr/local/sbin/kh-fixowner \
+      /usr/local/bin/kh-cleanup \
       /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf \
       /usr/local/sbin/claude-root /etc/sudoers.d/zz-kh-claude-root /etc/kh-claude.local.md
 groupdel kh-claude-root

@@ -7,6 +7,8 @@
 - `kh-fixowner` rewritten in Python: walks paths without following symlinks (refuses paths that contain symlinks), skips hard links, only changes files not already owned by the user
 - `www/CLAUDE.md`: shared `www/foundation/` folder, `/root/foundation/` for system scripts, docs and backups in root mode, never edit KeyHelp-generated files
 - Own additions to `www/CLAUDE.md` survive updates: put them into `/etc/kh-claude.local.md`
+- New `kh-cleanup`: overview of all backups (sessions, DB dumps, size, memory per project); `prune` deletes old backups (`--keep N`, `--newest`, `--days D`, `--all`); `compact` packs older sessions into one `.tar.gz`, gzips older DB dumps and moves old changelog entries to `MEMORY-archive.md`; `secrets` finds passwords, keys and tokens in the MEMORY files and `/root/foundation/docu` and replaces them with `[REDACTED]` (`--fix`). Shows what it will do and asks first; `-n` for a dry run
+- `www/CLAUDE.md`: never write secrets into MEMORY.md or the server docs, note where they are instead
 - Installer also installs `sudo` and `python3` (missing on minimal systems)
 
 ## 1.0.2 – 2026-11-18

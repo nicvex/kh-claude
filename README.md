@@ -40,6 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh 
 | Backups | Before Claude changes or deletes a file, the original goes to `www/claude-backups/<project>/<date>_<session>/`. New files are listed in `NEW.txt`. Projects stay clean. |
 | Project memory | `claude-backups/<project>/MEMORY.md` holds structure, notes, open tasks and a changelog. It's loaded at session start and updated after each step. |
 | `kh-fixowner` | Gives root-owned files inside `www/` back to the user. Refuses paths with symlinks. Claude has to ask you before using it. |
+| `kh-cleanup` | Overview of all backups, delete old ones, pack them, and remove secrets from Claude's notes (see [Cleaning up](#cleaning-up)). |
 | `claude-root` | Temporary root mode for special cases (see [Root mode](#root-mode-special-cases-only)). Off unless you start it. |
 | Own rules | Put your own additions for `www/CLAUDE.md` into `/etc/kh-claude.local.md`; they survive updates. |
 | Databases | Claude reads with the project's own credentials. Before any write it makes a dump and asks. |
@@ -73,6 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/nicvex/kh-claude/v1.1.0/install.sh 
 | `tmux ls` | List running sessions |
 | `/resume` | Reopen an earlier conversation |
 | `kh-claude-update` | Show changes and install a new version |
+| `kh-cleanup` | Backup overview (more under [Cleaning up](#cleaning-up)) |
 | `claude-root 60` / `claude-root off` | Root mode for 60 minutes / end it now (special cases only) |
 
 ## Updates
@@ -88,6 +90,25 @@ AUTO_UPDATE="no"            # "yes" installs new kh-claude versions automaticall
 ```
 
 `AUTO_UPDATE="yes"` means your servers run whatever is published here as root, every day. Leave it off unless you control this repository.
+
+## Cleaning up
+
+Backups and notes grow over time. `kh-cleanup` (as root or as the KeyHelp user) shows what it will do and asks before changing anything; add `-n` for a dry run, `-y` to skip the question, or project names to handle only those.
+
+```bash
+kh-cleanup                       # overview: sessions, DB dumps, archives, size and memory per project
+kh-cleanup prune                 # delete old backups, keep the newest 10 per project (and 10 dumps per database)
+kh-cleanup prune --keep 3        # keep the newest 3
+kh-cleanup prune --newest        # keep only the newest
+kh-cleanup prune --days 30       # delete what is older than 30 days (the newest always stays)
+kh-cleanup prune --all shop.de   # delete all backups of shop.de (MEMORY.md stays)
+kh-cleanup compact               # pack all but the newest 3 sessions into one .tar.gz, gzip older DB dumps,
+                                 # move changelog entries beyond the newest 30 to MEMORY-archive.md
+kh-cleanup secrets               # list passwords, keys and tokens in MEMORY files (+ /root/foundation/docu as root)
+kh-cleanup secrets --fix         # replace them with [REDACTED]
+```
+
+`secrets` only changes Claude's notes, never the backed-up project files (that would break restoring). Check the list before `--fix`: it matches patterns, so it can miss a secret or flag something harmless. No copy of a redacted value is kept.
 
 ## Root mode (special cases only)
 
@@ -118,6 +139,7 @@ claude-root off      # end early
 claude-root off 2>/dev/null   # if root mode is on
 rm -f /usr/local/sbin/claude /usr/local/bin/claude-kh /usr/local/bin/kh-backup \
       /usr/local/bin/kh-memory /usr/local/bin/kh-claude-update /usr/local/sbin/kh-fixowner \
+      /usr/local/bin/kh-cleanup \
       /etc/sudoers.d/kh-fixowner /etc/cron.daily/kh-claude /etc/kh-claude.conf \
       /usr/local/sbin/claude-root /etc/sudoers.d/zz-kh-claude-root /etc/kh-claude.local.md
 groupdel kh-claude-root
